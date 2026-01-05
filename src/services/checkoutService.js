@@ -13,8 +13,9 @@ export const checkoutPlant = async (userId, checkoutData) => {
     throw new Error("Cart kosong");
   }
 
-  // 2️. Ambil plant
+  // 2️. Ambil plant   
   const plantIds = carts.map((c) => c.plantId);
+  
   const plants = await prisma.plant.findMany({
     where: { id: { in: plantIds } },
   });

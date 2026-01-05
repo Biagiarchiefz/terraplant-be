@@ -107,10 +107,12 @@ export const update = async (req, res) => {
     }
 
     const data = await updatePlant(req.params.id, updateData);
+    
     res.json({
       message: "Tanaman berhasil diperbarui",
       data: data,
     });
+
   } catch (err) {
     res.status(400).json({ message: err.message });
   }

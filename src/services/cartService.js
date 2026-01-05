@@ -1,6 +1,7 @@
 import { prisma } from "../config/prismaConfig.js";
 
 export const addCart = async (userId, plantId, qty) => {
+
   const existingCart = await prisma.cart.findFirst({
     where: {
       userId: userId,
@@ -24,6 +25,8 @@ export const addCart = async (userId, plantId, qty) => {
 
   return newCart;
 };
+
+
 
 export const updateCart = async (id, qty) => {
   const update = await prisma.cart.update({
