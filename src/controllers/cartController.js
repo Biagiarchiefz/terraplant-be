@@ -25,7 +25,7 @@ export const update = async (req, res) => {
   // console.log(qty)
 
   try {
-    const updateQty = await updateCart(id, qty);
+    const updateQty = await updateCart(id, req.user.id, qty);
     res.status(200).json({
       message: "update cart success",
       data: updateQty,
@@ -39,6 +39,10 @@ export const update = async (req, res) => {
 
 export const getById = async (req, res) => {
   const { userId } = req.params;
+
+  if (userId !== req.user.id) {
+    return res.status(403).json({ error: "Tidak boleh mengakses keranjang user lain" });
+  }
 
   try {
     const cart = await getCartById(userId);

@@ -1,6 +1,13 @@
 import { prisma } from "../config/prismaConfig.js";
 
+const assertQty = (qty) => {
+  if (!Number.isInteger(qty) || qty < 1) {
+    throw new Error("Jumlah harus bilangan bulat minimal 1");
+  }
+};
+
 export const addCart = async (userId, plantId, qty) => {
+  assertQty(qty);
 
   const existingCart = await prisma.cart.findFirst({
     where: {
@@ -28,7 +35,12 @@ export const addCart = async (userId, plantId, qty) => {
 
 
 
-export const updateCart = async (id, qty) => {
+export const updateCart = async (id, userId, qty) => {
+  assertQty(qty);
+
+  const cart = await prisma.cart.findFirst({ where: { id, userId } });
+  if (!cart) throw new Error("Item cart tidak ditemukan");
+
   const update = await prisma.cart.update({
     where: {
       id: id,
@@ -52,9 +64,7 @@ export const deleteItemCart = async (cartId, userId) => {
   });
 
   if (!cart) {
-    return res.status(404).json({
-      message: "Item cart tidak ditemukan",
-    });
+    throw new Error("Item cart tidak ditemukan");
   }
 
   // 2️. Delete cart

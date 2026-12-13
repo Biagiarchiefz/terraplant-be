@@ -1,10 +1,15 @@
 import { prisma } from "../config/prismaConfig.js";
+import { createTransaction } from "./midtransService.js";
 
 export const checkoutPlant = async (userId, checkoutData) => {
   const { fullName, address, city, state, zipCode, phone, paymentMethod } =
     checkoutData;
 
-  // 1. ambil cart user
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true },
+  });
+
   const carts = await prisma.cart.findMany({
     where: { userId },
   });
@@ -13,14 +18,11 @@ export const checkoutPlant = async (userId, checkoutData) => {
     throw new Error("Cart kosong");
   }
 
-  // 2️. Ambil plant   
   const plantIds = carts.map((c) => c.plantId);
-  
   const plants = await prisma.plant.findMany({
     where: { id: { in: plantIds } },
   });
 
-  // 3️. Validasi stok dan hitung total
   let totalHarga = 0;
 
   const orderItemsData = carts.map((cart) => {
@@ -28,11 +30,8 @@ export const checkoutPlant = async (userId, checkoutData) => {
 
     if (!plant) throw new Error("Produk tidak ditemukan");
 
-    // Validasi stok
     if (plant.stok < cart.qty) {
-      throw new Error(
-        `Stok ${plant.nama} tidak mencukupi`
-      );
+      throw new Error(`Stok ${plant.nama} tidak mencukupi`);
     }
 
     const subtotal = plant.harga * cart.qty;
@@ -43,13 +42,12 @@ export const checkoutPlant = async (userId, checkoutData) => {
       nama: plant.nama,
       harga: plant.harga,
       qty: cart.qty,
-      gambar: plant.gambar[0] || "", // ambil gambar pertama dari array
+      gambar: plant.gambar[0] || "",
     };
   });
 
-  // 4️. Gunakan transaction untuk atomicity
+  // Buat Order dengan status "pembayaran" dulu, menunggu konfirmasi Midtrans
   const result = await prisma.$transaction(async (tx) => {
-    // Buat Order
     const order = await tx.order.create({
       data: {
         userId,
@@ -60,12 +58,11 @@ export const checkoutPlant = async (userId, checkoutData) => {
         zipCode,
         phone,
         paymentMethod,
-        status: "diproses",
+        status: "pembayaran", // ✅ menunggu konfirmasi Midtrans
         totalHarga,
       },
     });
 
-    // Buat OrderItem
     await tx.orderItem.createMany({
       data: orderItemsData.map((item) => ({
         ...item,
@@ -73,25 +70,78 @@ export const checkoutPlant = async (userId, checkoutData) => {
       })),
     });
 
-    // Update stok tanaman
-    for (const cart of carts) {
+    return order;
+  });
+
+  const itemDetails = orderItemsData.map((item) => ({
+    id: item.plantId,
+    price: item.harga,
+    quantity: item.qty,
+    name: item.nama,
+  }));
+
+  const midtransData = await createTransaction({
+    orderId: result.id,
+    totalHarga,
+    fullName,
+    email: user.email,
+    phone,
+    itemDetails,
+  });
+
+  return {
+    orderId: result.id,
+    paymentToken: midtransData.token,
+    redirectUrl: midtransData.redirect_url,
+  };
+};
+
+export const updateOrderStatus = async (orderId, status) => {
+  return await prisma.order.update({
+    where: { id: orderId },
+    data: { status },
+  });
+};
+
+// Dipanggil setelah Midtrans konfirmasi pembayaran berhasil
+export const finalizeOrder = async (orderId) => {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { userId: true, status: true },
+  });
+
+  if (!order) throw new Error("Order tidak ditemukan");
+
+  // ✅ Guard: jika sudah difinalisasi sebelumnya, skip (hindari double decrement)
+  if (order.status === "diproses") {
+    console.log(`Order ${orderId} sudah difinalisasi, skip.`);
+    return;
+  }
+
+  const orderItems = await prisma.orderItem.findMany({
+    where: { orderId },
+  });
+
+  await prisma.$transaction(async (tx) => {
+    // Kurangi stok tanaman
+    for (const item of orderItems) {
       await tx.plant.update({
-        where: { id: cart.plantId },
+        where: { id: item.plantId },
         data: {
-          stok: {
-            decrement: cart.qty,
-          },
+          stok: { decrement: item.qty },
         },
       });
     }
 
-    // Kosongkan Cart
+    // Kosongkan cart user
     await tx.cart.deleteMany({
-      where: { userId },
+      where: { userId: order.userId },
     });
 
-    return order.id;
+    // ✅ Update status di dalam transaksi yang sama
+    await tx.order.update({
+      where: { id: orderId },
+      data: { status: "diproses" },
+    });
   });
-
-  return result;
 };
